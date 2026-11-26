@@ -109,10 +109,10 @@ that nobody relies on it for something it does not do.
 
 - 68 tests, including bit-flips of every byte of a real envelope, sender
   substitution, decoy escrow, replay and freshness boundaries.
-- Four `cargo-fuzz` targets, which CI runs on every push: canonical parsing of
+- Four `cargo-fuzz` targets: canonical parsing of
   envelopes and identities, armor, and mutation of valid envelopes through
   the full open pipeline.
 - `#![forbid(unsafe_code)]`, `clippy::pedantic` clean, MSRV pinned and
-  checked in CI.
+  verified.
 - **No external audit has been performed.** Do not use agentlock to protect
   anything whose compromise you could not survive until it has one.

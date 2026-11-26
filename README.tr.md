@@ -6,7 +6,6 @@
 
 Yapay zekâ ajanları arasında imzalı, şifreli ve politika denetimli mesajlaşma; üstelik *doğrulanabilir* insan denetimiyle.
 
-[![CI](https://github.com/aral-by/agentlock/actions/workflows/ci.yml/badge.svg)](https://github.com/aral-by/agentlock/actions/workflows/ci.yml)
 ![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust)
 ![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success)
 ![fuzzed](https://img.shields.io/badge/fuzzed-cargo--fuzz-blueviolet)
@@ -227,7 +226,7 @@ Senaryonun tamamını `cargo run --example prompt_injection` ile izleyebilirsin.
 | Uzunluk gizleme | Padmé padding (≤ %12 ek yük) |
 | Bellek hijyeni | Her gizli veride `zeroize`; gizli veriler `Debug` çıktısında asla görünmez |
 | Kod güvenliği | `#![forbid(unsafe_code)]`, `clippy::pedantic` temiz |
-| Güvence | 68 test (zarfın her byte'ının bozulduğu test dahil), 4 fuzz hedefi, Linux, macOS ve Windows'ta CI ile MSRV kontrolü |
+| Güvence | 68 test (zarfın her byte'ının bozulduğu test dahil), 4 fuzz hedefi, MSRV 1.89 doğrulandı |
 
 Tüm kriptografik ilkeller denetlenmiş RustCrypto ve dalek kütüphanelerinden
 gelir. **Hiçbiri elle yazılmadı; yenilik, bunların nasıl bir araya

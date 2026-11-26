@@ -6,7 +6,6 @@
 
 Signed, encrypted, policy-checked messages between AI agents, with *verifiable* human audit.
 
-[![CI](https://github.com/aral-by/agentlock/actions/workflows/ci.yml/badge.svg)](https://github.com/aral-by/agentlock/actions/workflows/ci.yml)
 ![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust)
 ![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success)
 ![fuzzed](https://img.shields.io/badge/fuzzed-cargo--fuzz-blueviolet)
@@ -222,7 +221,7 @@ assert_eq!(msg.kind, MessageKind::Instruction);
 | Length hiding | Padmé padding (≤ 12 % overhead) |
 | Memory hygiene | `zeroize` on every secret; secrets never appear in `Debug` |
 | Code safety | `#![forbid(unsafe_code)]`, `clippy::pedantic` clean |
-| Assurance | 68 tests (including a bit-flip of every envelope byte), 4 fuzz targets, CI on Linux, macOS and Windows plus MSRV |
+| Assurance | 68 tests (including a bit-flip of every envelope byte), 4 fuzz targets, MSRV 1.89 verified |
 
 All primitives come from the audited RustCrypto and dalek crates. **Nothing
 here is hand-rolled; the novelty is in how they are composed.**
