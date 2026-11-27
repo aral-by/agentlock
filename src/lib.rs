@@ -51,6 +51,7 @@ mod open;
 mod policy;
 pub mod replay;
 mod seal;
+mod share;
 
 pub use audit::{AuditRecord, SenderStatus, audit};
 pub use envelope::{Envelope, MessageKind, Role};
@@ -60,3 +61,4 @@ pub use open::{Opened, Opener};
 pub use policy::{KindSet, Policy};
 pub use replay::{FileReplayGuard, MemoryReplayGuard, ReplayGuard};
 pub use seal::Sealer;
+pub use share::{KeyShare, combine_identity, split_identity};

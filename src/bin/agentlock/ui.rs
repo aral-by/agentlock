@@ -9,7 +9,11 @@ use std::{
 
 fn color_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("NO_COLOR").is_none() && std::io::stderr().is_terminal())
+    // NO_COLOR wins; CLICOLOR_FORCE forces colour into pipes (https://bixense.com/clicolors/).
+    *ON.get_or_init(|| {
+        let forced = std::env::var_os("CLICOLOR_FORCE").is_some_and(|v| v != "0");
+        std::env::var_os("NO_COLOR").is_none() && (forced || std::io::stderr().is_terminal())
+    })
 }
 
 fn paint(code: &str, s: &str) -> String {
@@ -36,6 +40,12 @@ pub fn dim(s: &str) -> String {
     paint("2", s)
 }
 
+/// A dimmed, left-aligned label. Pads *before* painting: ANSI escape codes
+/// must not count towards the column width.
+pub fn label_col(text: &str, width: usize) -> String {
+    dim(&format!("{text:<width$}"))
+}
+
 pub fn ok(label: &str, detail: &str) {
     eprintln!("  {} {:<10} {detail}", green("✓"), label);
 }
@@ -49,7 +59,7 @@ pub fn fail(label: &str, detail: &str) {
 }
 
 pub fn info(label: &str, detail: &str) {
-    eprintln!("    {:<10} {detail}", dim(label));
+    eprintln!("    {} {detail}", label_col(label, 11));
 }
 
 pub fn now() -> u64 {

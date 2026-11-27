@@ -22,6 +22,8 @@ pub enum Kind {
     PublicIdentity,
     /// A secret [`crate::Identity`].
     SecretIdentity,
+    /// A [`crate::KeyShare`].
+    KeyShare,
 }
 
 impl Kind {
@@ -30,6 +32,7 @@ impl Kind {
             Kind::Message => "AGENTLOCK MESSAGE",
             Kind::PublicIdentity => "AGENTLOCK PUBLIC IDENTITY",
             Kind::SecretIdentity => "AGENTLOCK SECRET IDENTITY",
+            Kind::KeyShare => "AGENTLOCK KEY SHARE",
         }
     }
 }

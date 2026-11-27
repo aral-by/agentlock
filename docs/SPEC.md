@@ -138,6 +138,31 @@ The public identity, including its self-signature, is re-derived from the
 secret (Ed25519 signing is deterministic). Version 1 stores secrets
 unencrypted, protected by filesystem permissions; see the roadmap.
 
+## Key share (threshold custody)
+
+A secret identity is split byte-wise with Shamir's scheme over GF(2⁸),
+reduction polynomial `x⁸ + x⁴ + x³ + x + 1` (0x11B). Share `i` holds
+`yᵢ[j] = fⱼ(i)`, where `fⱼ` is a uniformly random polynomial of degree
+`k − 1` with `fⱼ(0) = secret[j]`.
+
+```
+share = "ALKS" ‖ u8(1) ‖ u8 k ‖ u8 n ‖ u8 i
+      ‖ [16] set_id ‖ [16] fingerprint
+      ‖ u8(len(name)) ‖ name
+      ‖ u16(len(y)) ‖ y
+      ‖ [32] c₁ ‖ … ‖ [32] cₙ
+
+cᵢ = SHA-256("agentlock/v1/key-share" ‖ 0x00 ‖ set_id ‖ u8 i ‖ yᵢ)
+```
+
+Constraints: `2 ≤ k ≤ n ≤ 255`, `1 ≤ i ≤ n`, `1 ≤ len(y) ≤ 1024`.
+
+A parser MUST reject a share whose `cᵢ` does not match its own `yᵢ`. A
+combiner MUST reject shares that disagree on any of `set_id`, `k`, `n`,
+`fingerprint`, `name` or the commitment list, as well as duplicate indices
+and fewer than `k` shares. It MUST check that the interpolated secret parses
+as a secret identity with the recorded fingerprint.
+
 ## Armor
 
 ```
@@ -146,7 +171,7 @@ unencrypted, protected by filesystem permissions; see the roadmap.
 -----END AGENTLOCK <LABEL>-----
 ```
 
-The labels are `MESSAGE`, `PUBLIC IDENTITY` and `SECRET IDENTITY`. Decoders
+The labels are `MESSAGE`, `PUBLIC IDENTITY`, `SECRET IDENTITY` and `KEY SHARE`. Decoders
 ignore ASCII whitespace inside the body. `decode` accepts exactly one block,
 surrounded only by whitespace. `decode_all` (used for audit logs) ignores text
 between blocks.

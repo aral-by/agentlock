@@ -58,6 +58,7 @@ flowchart LR
 | **compromised low-privilege agent** (e.g. web-reader) | holds its own keys, sends anything | can send only the kinds the recipient's policy grants it; cannot impersonate other agents; with `require_audit`, cannot send unaudited messages |
 | **malicious sender vs. auditor** | crafts envelopes with decoy escrow | the recipient detects a decoy at open time (`stanza_mismatch`) |
 | **outside agent / stranger** | valid keys, unknown to recipient | rejected (`unknown_sender`) |
+| **rogue administrator** (v0.2) | holds one key share of a k-of-n split audit key | learns nothing about the key; needs `k − 1` colluders. A tampered share is identified by index (`CorruptShare`) |
 | **signature stripper** | re-signs someone else's envelope under their own key | decryption fails: sender identity is bound into stanza keys and payload AAD |
 
 ## Explicit non-goals
@@ -80,17 +81,22 @@ that nobody relies on it for something it does not do.
 4. **Metadata privacy.** Sender and reader public keys, timestamps, kind and
    padded length are visible in the clear. Observers learn who talks to whom,
    when, and roughly how much.
-5. **Endpoint compromise.** Malware that can read `~/.agentlock/identities`
+5. **Threshold custody limits.** k-of-n audit keys are *reconstructed* on
+   the machine that runs `audit --share`, so that machine briefly holds the
+   full key. The dealer that performs the split is trusted (there is no
+   verifiable secret sharing). Share files are protected only by file
+   permissions and by whoever holds them.
+6. **Endpoint compromise.** Malware that can read `~/.agentlock/identities`
    *is* that agent. Secret keys are protected by file permissions only (the
    CLI refuses keys readable by group or others). OS keychain / HSM support is
    on the roadmap.
-6. **Key distribution.** Importing a public identity trusts it as authentic.
+7. **Key distribution.** Importing a public identity trusts it as authentic.
    Humans must compare fingerprints out of band; there is no PKI or
    transparency log yet.
-7. **Denial of service.** An attacker on the transport can always drop
+8. **Denial of service.** An attacker on the transport can always drop
    messages. agentlock bounds the parser and the payload size (16 MiB), but
    availability is out of scope.
-8. **Side channels.** We rely on the constant-time implementations of the
+9. **Side channels.** We rely on the constant-time implementations of the
    underlying crates. Our own comparisons on secret-dependent data use
    `subtle`, but no independent side-channel analysis has been done.
 
@@ -107,11 +113,12 @@ that nobody relies on it for something it does not do.
 
 ## Assurance
 
-- 68 tests, including bit-flips of every byte of a real envelope, sender
-  substitution, decoy escrow, replay and freshness boundaries.
-- Four `cargo-fuzz` targets: canonical parsing of
-  envelopes and identities, armor, and mutation of valid envelopes through
-  the full open pipeline.
+- 92 tests, including bit-flips of every byte of a real envelope, sender
+  substitution, decoy escrow, replay and freshness boundaries, exhaustive
+  GF(2⁸) field axioms, and every 3-of-5 share subset.
+- Five `cargo-fuzz` targets: canonical parsing of envelopes, identities and
+  key shares, armor, and mutation of valid envelopes through the full open
+  pipeline.
 - `#![forbid(unsafe_code)]`, `clippy::pedantic` clean, MSRV pinned and
   verified.
 - **No external audit has been performed.** Do not use agentlock to protect

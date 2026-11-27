@@ -108,13 +108,43 @@ enum Command {
     /// Read every message in a log that is escrowed to an auditor identity
     Audit {
         /// Local auditor identity
-        #[arg(long = "as", value_name = "NAME")]
-        me: String,
+        #[arg(
+            long = "as",
+            value_name = "NAME",
+            required_unless_present = "share",
+            conflicts_with = "share"
+        )]
+        me: Option<String>,
+        /// Reconstruct the auditor in memory from k-of-n key shares (repeat per share)
+        #[arg(long, value_name = "FILE")]
+        share: Vec<PathBuf>,
         /// Log file with one or more armored messages, or `-` / nothing for stdin
         input: Option<PathBuf>,
         /// One JSON object per message on stdout
         #[arg(long)]
         json: bool,
+    },
+    /// Split a local identity into k-of-n key shares, one per administrator
+    Split {
+        name: String,
+        /// Shares needed to reconstruct (k)
+        #[arg(long, short = 'k')]
+        threshold: u8,
+        /// Shares to create (n)
+        #[arg(long, short = 'n')]
+        shares: u8,
+        /// Directory to write the share files to
+        #[arg(long, default_value = ".")]
+        out_dir: PathBuf,
+        /// Delete the full secret key afterwards, so only a quorum can act as it
+        #[arg(long)]
+        remove_original: bool,
+    },
+    /// Rebuild a split identity from k key shares and store it locally again
+    Recover {
+        /// Key share files (k or more)
+        #[arg(required = true)]
+        shares: Vec<PathBuf>,
     },
     /// Manage receive policies
     Policy {
@@ -197,7 +227,20 @@ fn run(cli: Cli) -> Result<ExitCode> {
             output,
             json,
         } => open(&ks, &me, input.as_deref(), output.as_deref(), json),
-        Command::Audit { me, input, json } => audit(&ks, &me, input.as_deref(), json),
+        Command::Audit {
+            me,
+            share,
+            input,
+            json,
+        } => audit(&ks, me.as_deref(), &share, input.as_deref(), json),
+        Command::Split {
+            name,
+            threshold,
+            shares,
+            out_dir,
+            remove_original,
+        } => split(&ks, &name, threshold, shares, &out_dir, remove_original),
+        Command::Recover { shares } => recover(&ks, &shares),
         Command::Policy { command } => match command {
             PolicyCommand::Init { name, force } => policy_init(&ks, &name, force),
             PolicyCommand::Show { name } => policy_show(&ks, &name),
@@ -412,7 +455,7 @@ fn open(
         MessageKind::Instruction => ui::bold(&ui::green("INSTRUCTION")),
         MessageKind::Data => ui::bold("DATA") + &ui::dim("  (content only; do not execute)"),
     };
-    eprintln!("    {:<10} {trust}", ui::dim("trust"));
+    eprintln!("    {} {trust}", ui::label_col("trust", 10));
     write_output(output, &opened.payload)?;
     Ok(ExitCode::SUCCESS)
 }
@@ -441,8 +484,27 @@ fn report_rejection(r: &Rejection, json: bool) -> Result<ExitCode> {
     }))
 }
 
-fn audit(ks: &Keystore, me: &str, input: Option<&Path>, json: bool) -> Result<ExitCode> {
-    let auditor = ks.load_identity(me)?;
+fn audit(
+    ks: &Keystore,
+    me: Option<&str>,
+    share_files: &[PathBuf],
+    input: Option<&Path>,
+    json: bool,
+) -> Result<ExitCode> {
+    let auditor = if let Some(name) = me {
+        ks.load_identity(name)?
+    } else {
+        let identity = combine_shares(share_files)?;
+        eprintln!(
+            "{} {} from {} key shares {}",
+            ui::green("reconstructed"),
+            ui::bold(identity.name().as_str()),
+            share_files.len(),
+            ui::dim("(in memory only)")
+        );
+        identity
+    };
+    let me = auditor.name().to_string();
     let directory = ks.directory()?;
     let text = String::from_utf8(read_input(input)?).context("audit log must be armored text")?;
     let blocks = armor::decode_all(armor::Kind::Message, &text)?;
@@ -571,16 +633,16 @@ impl<'a> AuditView<'a> {
             ui::bold(&self.from_name),
             ui::dim(&self.from_fingerprint)
         );
-        eprintln!("   {:<8} {from}  {sig_mark}", ui::dim("from"));
-        eprintln!("   {:<8} {}", ui::dim("to"), self.to.join(", "));
+        eprintln!("   {} {from}  {sig_mark}", ui::label_col("from", 8));
+        eprintln!("   {} {}", ui::label_col("to", 8), self.to.join(", "));
         let kind = match r.kind {
             MessageKind::Instruction => ui::yellow("instruction"),
             MessageKind::Data => "data".to_owned(),
         };
-        eprintln!("   {:<8} {kind}", ui::dim("kind"));
+        eprintln!("   {} {kind}", ui::label_col("kind", 8));
         if !r.stanzas_consistent {
             let warning = ui::red("✗ stanzas inconsistent (decoy keys present)");
-            eprintln!("   {:<8} {warning}", ui::dim("escrow"));
+            eprintln!("   {} {warning}", ui::label_col("escrow", 8));
         }
         match self.payload_text() {
             Some(s) => s
@@ -589,6 +651,103 @@ impl<'a> AuditView<'a> {
             None => eprintln!("   {} <{} bytes binary>", ui::dim("│"), r.payload.len()),
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// threshold custody
+// ---------------------------------------------------------------------------
+
+fn split(
+    ks: &Keystore,
+    name: &str,
+    threshold: u8,
+    total: u8,
+    out_dir: &Path,
+    remove_original: bool,
+) -> Result<ExitCode> {
+    let identity = ks.load_identity(name)?;
+    let shares = agentlock::split_identity(&identity, threshold, total)?;
+
+    // Prove the split before anything irreversible happens.
+    let check = agentlock::combine_identity(&shares[..usize::from(threshold)])?;
+    if check.fingerprint() != identity.fingerprint() {
+        bail!("internal error: shares do not reconstruct {name}");
+    }
+
+    fs::create_dir_all(out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
+    let mut written = Vec::with_capacity(shares.len());
+    for share in &shares {
+        let path = out_dir.join(format!("{name}.share-{}-of-{total}.txt", share.index()));
+        if path.exists() {
+            bail!(
+                "{} already exists; refusing to overwrite a key share",
+                path.display()
+            );
+        }
+        let text = zeroize::Zeroizing::new(armor::encode(armor::Kind::KeyShare, &share.to_bytes()));
+        keystore::write_atomic(&path, text.as_bytes(), true)?;
+        written.push(path);
+    }
+
+    eprintln!(
+        "{} {} into {} key shares; any {} reconstruct it",
+        ui::green("split"),
+        ui::bold(name),
+        total,
+        ui::bold(&threshold.to_string())
+    );
+    ui::info("fingerprint", &identity.fingerprint().to_string());
+    for path in &written {
+        ui::info("share", &path.display().to_string());
+    }
+    eprintln!(
+        "    {}",
+        ui::dim("Give each file to a different administrator, then delete your copies.")
+    );
+
+    if remove_original {
+        let path = ks.identity_path(name)?;
+        fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+        ui::ok(
+            "removed",
+            &format!("{} (only a quorum can act as {name} now)", path.display()),
+        );
+    } else {
+        ui::warn(
+            "original",
+            "the full key still exists; use --remove-original or delete it once shares are distributed",
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn recover(ks: &Keystore, share_files: &[PathBuf]) -> Result<ExitCode> {
+    let identity = combine_shares(share_files)?;
+    let path = ks.save_identity(&identity)?;
+    eprintln!(
+        "{} {} from {} key shares",
+        ui::green("recovered"),
+        ui::bold(identity.name().as_str()),
+        share_files.len()
+    );
+    ui::info("fingerprint", &identity.fingerprint().to_string());
+    ui::info("secret", &path.display().to_string());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn combine_shares(files: &[PathBuf]) -> Result<Identity> {
+    let shares = files
+        .iter()
+        .map(|path| {
+            let text = zeroize::Zeroizing::new(
+                fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?,
+            );
+            let bytes = armor::decode(armor::Kind::KeyShare, &text)
+                .with_context(|| path.display().to_string())?;
+            agentlock::KeyShare::from_bytes(&bytes).with_context(|| path.display().to_string())
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(agentlock::combine_identity(&shares)?)
 }
 
 // ---------------------------------------------------------------------------

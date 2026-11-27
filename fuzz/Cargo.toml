@@ -41,3 +41,10 @@ path = "fuzz_targets/open.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "key_share"
+path = "fuzz_targets/key_share.rs"
+test = false
+doc = false
+bench = false

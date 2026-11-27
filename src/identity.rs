@@ -97,6 +97,10 @@ impl Fingerprint {
         Fingerprint(fp)
     }
 
+    pub(crate) fn from_raw(bytes: [u8; 16]) -> Self {
+        Fingerprint(bytes)
+    }
+
     /// Raw bytes.
     pub fn as_bytes(&self) -> &[u8; 16] {
         &self.0

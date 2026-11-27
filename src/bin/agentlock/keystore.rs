@@ -54,6 +54,10 @@ impl Keystore {
         Ok(self.root.join(dir).join(format!("{name}.{ext}")))
     }
 
+    pub fn identity_path(&self, name: &str) -> Result<PathBuf> {
+        self.path("identities", name, "key")
+    }
+
     pub fn policy_path(&self, name: &str) -> Result<PathBuf> {
         self.path("policies", name, "toml")
     }

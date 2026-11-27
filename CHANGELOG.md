@@ -4,7 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - unreleased
+## [0.2.0] - 2026-11-27
+
+### Added
+
+- Threshold custody: `split_identity` / `combine_identity` turn an identity
+  (typically the operator's audit key) into *k*-of-*n* key shares.
+- `crypto::gf256`: constant-time GF(2⁸) arithmetic, tested exhaustively.
+- `crypto::shamir`: Shamir's Secret Sharing over GF(2⁸).
+- Key share format with a random set id, identity fingerprint, and SHA-256
+  commitments to every share, so tampered shares are identified by index.
+- CLI: `agentlock split`, `agentlock recover`, `agentlock audit --share`.
+- Fuzz target `key_share`.
+
+## [0.1.0] - 2026-11-26
 
 ### Added
 

@@ -339,3 +339,188 @@ fn invalid_names_are_rejected() {
         al(home.path()).args(["keygen", bad]).assert().code(1);
     }
 }
+
+// ---------------------------------------------------------------------------
+// threshold custody (v0.2)
+// ---------------------------------------------------------------------------
+
+fn share_paths(dir: &Path, picks: &[u8]) -> Vec<String> {
+    picks
+        .iter()
+        .map(|i| {
+            dir.join(format!("operator.share-{i}-of-5.txt"))
+                .display()
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn split_then_audit_with_a_quorum_of_shares() {
+    let home = setup();
+    let log = seal(
+        home.path(),
+        "planner",
+        "instruction",
+        "rotate credentials",
+        true,
+    );
+    let shares_dir = home.path().join("shares");
+
+    al(home.path())
+        .args([
+            "split",
+            "operator",
+            "--threshold",
+            "3",
+            "--shares",
+            "5",
+            "--remove-original",
+            "--out-dir",
+        ])
+        .arg(&shares_dir)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("any 3 reconstruct it"));
+    assert!(
+        !home.path().join("identities/operator.key").exists(),
+        "original removed"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(shares_dir.join("operator.share-1-of-5.txt"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    // Three of five administrators can read the log...
+    let mut cmd = al(home.path());
+    cmd.args(["audit", "--json"]);
+    for s in share_paths(&shares_dir, &[5, 2, 4]) {
+        cmd.args(["--share", &s]);
+    }
+    let out = cmd
+        .write_stdin(log.clone())
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let record: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(record["payload"], "rotate credentials");
+
+    // ...two cannot.
+    let mut cmd = al(home.path());
+    cmd.arg("audit");
+    for s in share_paths(&shares_dir, &[1, 2]) {
+        cmd.args(["--share", &s]);
+    }
+    cmd.write_stdin(log)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("need 3 key shares, got 2"));
+}
+
+#[test]
+fn tampered_share_is_identified() {
+    let home = setup();
+    let dir = home.path().join("shares");
+    al(home.path())
+        .args(["split", "operator", "-k", "2", "-n", "5", "--out-dir"])
+        .arg(&dir)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("full key still exists"));
+
+    // Flip one bit of the share data (y) of share 3, keeping it well-formed.
+    // Layout: magic(4) ver/k/n/x(4) set_id(16) fingerprint(16) len(1) name len(2) y...
+    let path = dir.join("operator.share-3-of-5.txt");
+    let kind = agentlock::armor::Kind::KeyShare;
+    let mut bytes = agentlock::armor::decode(kind, &fs::read_to_string(&path).unwrap()).unwrap();
+    bytes[4 + 4 + 16 + 16 + 1 + "operator".len() + 2 + 10] ^= 0x01;
+    fs::write(&path, agentlock::armor::encode(kind, &bytes)).unwrap();
+
+    let mut cmd = al(home.path());
+    cmd.args(["recover"]).args(share_paths(&dir, &[1, 3]));
+    cmd.assert()
+        .code(1)
+        .stderr(predicate::str::contains("share #3 is corrupted"));
+}
+
+#[test]
+fn recover_restores_the_identity() {
+    let home = setup();
+    let dir = home.path().join("shares");
+    let fp_before = fs::read_to_string(home.path().join("contacts/operator.pub")).unwrap();
+    al(home.path())
+        .args([
+            "split",
+            "operator",
+            "-k",
+            "2",
+            "-n",
+            "5",
+            "--remove-original",
+            "--out-dir",
+        ])
+        .arg(&dir)
+        .assert()
+        .success();
+    al(home.path())
+        .arg("recover")
+        .args(share_paths(&dir, &[4, 1]))
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("recovered operator"));
+    // The recovered key exports the very same public identity.
+    let exported = al(home.path())
+        .args(["export", "operator"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    assert_eq!(String::from_utf8(exported).unwrap(), fp_before);
+}
+
+#[test]
+fn split_validates_parameters_and_never_overwrites() {
+    let home = setup();
+    for (k, n) in [("1", "3"), ("4", "3"), ("0", "0")] {
+        al(home.path())
+            .args(["split", "operator", "-k", k, "-n", n, "--out-dir"])
+            .arg(home.path().join("x"))
+            .assert()
+            .code(1);
+    }
+    let dir = home.path().join("shares");
+    al(home.path())
+        .args(["split", "operator", "-k", "2", "-n", "3", "--out-dir"])
+        .arg(&dir)
+        .assert()
+        .success();
+    al(home.path())
+        .args(["split", "operator", "-k", "2", "-n", "3", "--out-dir"])
+        .arg(&dir)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("refusing to overwrite"));
+}
+
+#[test]
+fn audit_needs_exactly_one_of_as_or_share() {
+    let home = setup();
+    al(home.path())
+        .arg("audit")
+        .write_stdin("")
+        .assert()
+        .code(2);
+    al(home.path())
+        .args(["audit", "--as", "operator", "--share", "x"])
+        .write_stdin("")
+        .assert()
+        .code(2);
+}

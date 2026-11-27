@@ -1,6 +1,6 @@
 [package]
 name = "agentlock"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Signed, encrypted, policy-checked messages between AI agents, with verifiable human audit."
@@ -9,7 +9,7 @@ readme = "README.md"
 repository = "https://github.com/aral-by/agentlock"
 keywords = ["cryptography", "ai-agents", "prompt-injection", "ed25519", "x25519"]
 categories = ["cryptography", "command-line-utilities"]
-exclude = ["/fuzz", "/.github"]
+exclude = ["/fuzz", "/.github", "/docs/img"]
 
 [features]
 default = ["cli"]

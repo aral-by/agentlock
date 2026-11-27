@@ -47,6 +47,34 @@ pub enum Error {
     /// The message was understood but must not be trusted.
     #[error("message rejected: {0}")]
     Rejected(#[from] Rejection),
+    /// Shamir parameters must satisfy `2 <= threshold <= shares <= 255`.
+    #[error("invalid threshold {threshold}-of-{shares} (need 2 <= threshold <= shares <= 255)")]
+    InvalidThreshold {
+        /// Requested threshold `k`.
+        threshold: u8,
+        /// Requested number of shares `n`.
+        shares: u8,
+    },
+    /// Fewer shares than the threshold were supplied.
+    #[error("need {need} key shares, got {have}")]
+    NotEnoughShares {
+        /// Shares supplied.
+        have: usize,
+        /// Threshold.
+        need: usize,
+    },
+    /// The same share was supplied twice.
+    #[error("key share #{0} was supplied more than once")]
+    DuplicateShare(u8),
+    /// A share does not match the commitment the other shares carry.
+    #[error("key share #{0} is corrupted or was tampered with")]
+    CorruptShare(u8),
+    /// Shares come from different splits (or disagree on their metadata).
+    #[error("key shares belong to different splits")]
+    ShareMismatch,
+    /// Shares combined, but the result is not the identity they claim to be.
+    #[error("key shares did not reconstruct the expected identity")]
+    ShareReconstruction,
     /// I/O error from a persistent replay store.
     #[error("replay store: {0}")]
     Io(#[from] std::io::Error),

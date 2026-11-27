@@ -14,6 +14,11 @@ pub(crate) fn bytes<const N: usize>() -> Result<[u8; N], Error> {
     Ok(out)
 }
 
+/// Fill a caller-owned (typically `Zeroizing`) buffer from the OS CSPRNG.
+pub(crate) fn fill(buf: &mut [u8]) -> Result<(), Error> {
+    getrandom::fill(buf).map_err(|_| Error::Rng)
+}
+
 /// Same as [`bytes`] but wiped from memory on drop. Use for key material.
 pub(crate) fn secret<const N: usize>() -> Result<Zeroizing<[u8; N]>, Error> {
     let mut out = Zeroizing::new([0u8; N]);

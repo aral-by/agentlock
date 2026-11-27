@@ -15,6 +15,7 @@ in [THREAT_MODEL.md](THREAT_MODEL.md).
 - [8. Replay protection](#8-replay-protection)
 - [9. Audit](#9-audit)
 - [10. Length hiding](#10-length-hiding)
+- [11. Threshold custody: k-of-n audit keys](#11-threshold-custody-k-of-n-audit-keys)
 - [Design decisions](#design-decisions)
 
 ---
@@ -36,6 +37,7 @@ flowchart TB
         seal["seal.rs<br/>Sealer"]
         open["open.rs<br/>Opener: 10-step pipeline"]
         audit["audit.rs<br/>escrow reader"]
+        share["share.rs<br/>k-of-n key shares"]
         policy["policy.rs<br/>who may say what"]
         replay["replay.rs<br/>seen-set, file lock"]
         identity["identity.rs<br/>keys, fingerprints, directory"]
@@ -49,6 +51,8 @@ flowchart TB
         kdf["kdf.rs<br/>labeled HKDF-SHA-256"]
         pad["padding.rs<br/>Padmé"]
         rng["random.rs<br/>OS CSPRNG"]
+        shamir["shamir.rs<br/>secret sharing"]
+        gf["gf256.rs<br/>GF(2⁸), constant-time"]
     end
 
     subgraph VETTED["vetted crates"]
@@ -61,6 +65,8 @@ flowchart TB
     seal --> kem & aead & kdf & pad & rng
     open --> kem & aead & kdf & pad & policy & replay
     audit --> kem & aead
+    share --> shamir & rng
+    shamir --> gf
     seal & open & audit --> envelope & identity
     kem --> aead & kdf
     CRYPTO --> VETTED
@@ -366,6 +372,113 @@ bits of `L`, at most about 12 % overhead (less for larger messages).
 | 1 000 000 | 1 015 808 | 1.6 % |
 
 The padded plaintext is `payload ‖ 0x80 ‖ 0x00*`, so no separate length field is needed.
+
+---
+
+## 11. Threshold custody: k-of-n audit keys
+
+The audit identity can read every escrowed message, which makes it the most
+valuable key in the system. v0.2 removes the single point of trust: the key
+is split among `n` administrators, and any `k` of them must cooperate to use
+it. Fewer than `k` learn **nothing**. This is not merely "hard to compute":
+the shares are information-theoretically independent of the key.
+
+### The mathematics
+
+For every byte `s` of the secret identity, the dealer picks a random
+polynomial of degree `k − 1` over GF(2⁸) whose constant term is `s`. Share
+`i` is the point `(i, f(i))`.
+
+```mermaid
+flowchart LR
+    s(["secret byte s"]) --> f["f(x) = s + a₁x + a₂x²<br/>a₁, a₂ uniformly random<br/>(k = 3)"]
+    f --> p1["share 1: (1, f(1))"]
+    f --> p2["share 2: (2, f(2))"]
+    f --> p3["share 3: (3, f(3))"]
+    f --> p4["share 4: (4, f(4))"]
+    f --> p5["share 5: (5, f(5))"]
+    p1 & p3 & p5 --> L["Lagrange interpolation at x = 0<br/>f(0) = Σ yᵢ · Π xⱼ / (xⱼ − xᵢ)"]
+    L --> r(["s"])
+```
+
+Why `k − 1` shares reveal nothing: through any `k − 1` points and **any**
+candidate value `(0, s′)` passes exactly one polynomial of degree `k − 1`.
+Every secret is equally consistent with what the coalition holds.
+`shamir::tests::k_minus_one_shares_are_consistent_with_every_secret`
+checks this for all 256 candidates.
+
+**Why GF(2⁸) and not the integers?** Interpolation divides, so the
+arithmetic must happen in a field. Working mod a prime `p > 256` would
+create values that no longer fit in a byte. GF(2⁸) has exactly 256 elements:
+one byte in, one byte out, and addition is XOR.
+
+**Field arithmetic is constant-time.** The usual log/exp lookup tables leak
+operands through cache timing. `gf256::mul` is an 8-round, branch-free shift
+and XOR loop with mask-based selection, and `inv(a) = a²⁵⁴` (Fermat). It is
+tested exhaustively against a reference implementation on all 65 536
+products, and against the FIPS-197 vectors.
+
+### Splitting
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant D as Dealer (operator machine)
+    participant A1 as Admin 1
+    participant A2 as Admin 2
+    participant An as Admin n
+
+    D->>D: secret = encode(operator identity)
+    D->>D: raw shares = Shamir.split(secret, k, n)
+    D->>D: set_id ← 16 random bytes
+    D->>D: cᵢ = SHA-256("…/key-share" ‖ set_id ‖ i ‖ yᵢ) for all i
+    D->>D: test: combine(first k shares) has the same fingerprint
+    D->>A1: share 1 = (k, n, 1, set_id, fingerprint, y₁, [c₁ … cₙ])
+    D->>A2: share 2 = (k, n, 2, set_id, fingerprint, y₂, [c₁ … cₙ])
+    D->>An: share n = (…)
+    D->>D: --remove-original: delete the full key
+```
+
+### Combining
+
+Shamir alone cannot tell a wrong answer from a right one: `k` garbage
+shares interpolate to garbage. Every layer around it exists to turn
+"wrong result" into a **specific, early error**:
+
+```mermaid
+flowchart TD
+    in(["≥ 1 share files"]) --> p{"parse<br/>own commitment cᵢ matches yᵢ?"}
+    p -- no --> e1["CorruptShare(i)<br/>names the bad share"]
+    p --> m{"same set_id, k, n, fingerprint,<br/>and identical commitment lists?"}
+    m -- no --> e2["ShareMismatch<br/>different splits mixed"]
+    m --> d{"distinct indices?"}
+    d -- no --> e3["DuplicateShare(i)"]
+    d --> c{"count ≥ k?"}
+    c -- no --> e4["NotEnoughShares<br/>refuse, never guess"]
+    c --> l["Lagrange-interpolate every byte"]
+    l --> v{"parses as an identity whose<br/>fingerprint is the recorded one?"}
+    v -- no --> e5["ShareReconstruction"]
+    v --> ok(["identity, in memory only<br/>zeroized on drop"])
+
+    classDef reject fill:#fde8e8,stroke:#c53030,color:#742a2a
+    classDef pass fill:#e6fffa,stroke:#2c7a7b,color:#234e52
+    class e1,e2,e3,e4,e5 reject
+    class ok pass
+```
+
+`agentlock audit --share a --share b --share c log` reconstructs the auditor
+in memory, reads the log and drops (zeroizes) the key. `agentlock recover`
+writes it back to the keystore, for disaster recovery.
+
+### What it does not do
+
+- **The combining machine sees the whole key** while it is in use.
+  Threshold *decryption*, where shares never meet, needs threshold ECDH and
+  interactive protocols. That is a candidate for a later version.
+- **The dealer is trusted.** Commitments catch tampering *after* the split,
+  not a dealer who hands out inconsistent shares. Feldman/Pedersen
+  verifiable secret sharing would close this, at the cost of moving to a
+  prime-order group.
 
 ---
 

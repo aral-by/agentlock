@@ -404,3 +404,33 @@ fn sealing_validates_inputs() {
         Err(Error::PayloadTooLarge(_))
     ));
 }
+
+#[test]
+fn threshold_audit_three_of_five_administrators() {
+    let w = world();
+    let env = Sealer::new(&w.planner)
+        .kind(MessageKind::Instruction)
+        .to(w.coder.public())
+        .audited_by(w.operator.public())
+        .at(NOW)
+        .seal(b"rotate the database password")
+        .unwrap();
+
+    // The operator key is split among five administrators and then destroyed.
+    let shares = agentlock::split_identity(&w.operator, 3, 5).unwrap();
+    let operator_fp = w.operator.fingerprint();
+    drop(w.operator);
+
+    // Any three administrators can reconstruct it and read the log...
+    let quorum = [shares[4].clone(), shares[0].clone(), shares[2].clone()];
+    let rebuilt = agentlock::combine_identity(&quorum).unwrap();
+    assert_eq!(rebuilt.fingerprint(), operator_fp);
+    let record = audit(&rebuilt, &w.directory, &env).unwrap();
+    assert_eq!(&**record.payload, b"rotate the database password");
+
+    // ...but two cannot.
+    assert!(matches!(
+        agentlock::combine_identity(&shares[..2]),
+        Err(Error::NotEnoughShares { have: 2, need: 3 })
+    ));
+}

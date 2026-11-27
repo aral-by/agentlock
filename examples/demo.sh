@@ -40,3 +40,11 @@ run agentlock open --as coder order.lock
 
 # 6. The operator reviews everything that was escrowed to them.
 run "cat order.lock inject.lock > session.log && agentlock audit --as operator session.log"
+
+# 7. v0.2: no single person should hold the audit key. Split it 3-of-5 among
+#    administrators and destroy the original...
+run agentlock split operator --threshold 3 --shares 5 --remove-original --out-dir shares
+# ...two administrators are not enough...
+run agentlock audit --share shares/operator.share-1-of-5.txt --share shares/operator.share-4-of-5.txt session.log
+# ...three are.
+run agentlock audit --share shares/operator.share-1-of-5.txt --share shares/operator.share-4-of-5.txt --share shares/operator.share-5-of-5.txt order.lock
